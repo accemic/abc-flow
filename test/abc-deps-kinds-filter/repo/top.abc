@@ -1,0 +1,4 @@
+read_sv top.sv
+read_sv not_generated_yet.sv
+constraints top.xdc
+read_sim top_tb.sv

@@ -152,6 +152,44 @@ however, always terminate the traversal of projects after building
 and, optionally, simulating and synthesizing the first one by opening the
 GUI.
 
+4) List or copy what one task reads, without Vivado (see the next section).
+These modes take exactly one task, and the same flags as a run, e.g. `-sim`
+for a testbench:
+
+```bash
+abc --deps -sim modules/wishbone/test/wb_pump_tb.abc      # every input, with its kind
+abc --deps --kinds ABC,SRC,XDC,AUX --paths projects/myboard/myproj   # inputs of a bitfile build
+abc --bundle out/ projects/myboard/myproj    # .abc files + inputs, rerun with out/run_abc.sh
+abc --export out/ projects/myboard/myproj    # sources + add_to_vivado.tcl, for use without abc
+```
+
+## Dry runs without Vivado
+
+`abc --deps`, `abc --bundle`, `abc --export` and the direct `xsim`/`verilator`
+backends do not ask Vivado what a task reads. They run the task's `.abc` files
+in a plain `tclsh` (`_abc_dryrun.tcl`), which sources the same `.abc` language
+as `abc.tcl` (`_abc_lang.tcl`, so `import`, `resolve`, `constraints`, ... behave
+identically), but each Vivado command only notes the files it is given:
+
+- `read_verilog`/`read_sv`/`read_vhdl`/`read_ip`/`read_bd`/`read_mem` and
+  `add_files` are design sources; `read_sim` and `add_files -fileset sim_*` are
+  simulation sources; `read_xdc` and `constraints` are constraints, including
+  the files an XDC `source`s.
+- A sourced Tcl helper, a file opened for reading, copied, passed to `exec` or
+  named through `resolve` is an auxiliary input.
+- `get_files` answers from the files read so far; `version` answers the Vivado
+  version abc would select (see `--vivado-version`); `create_ip` returns the
+  `.xci` path inside the project directory.
+- A file that does not exist, or that lies in the task's project directory
+  (`<task>.vivado/`, with the task named as given, e.g. `foo_tb.abc.vivado/`),
+  is listed as generated (`GEN`): the run produces it.
+
+When listing (`--deps`, `--bundle`, `--export`), `exec` runs nothing, files
+are only read, and the tree is never modified. The direct simulation backends
+dry-run with generators enabled, so files a task generates are compiled. Tasks
+that need a Vivado project (`create_ip`, `read_ip`, ...) fall back to Vivado
+under `xsim` and are rejected under `verilator`.
+
 ## Simulation backends
 
 By default, simulations run under Vivado. Two experimental headless

@@ -1,0 +1,9 @@
+switch -- [version -short] {
+	2022.1  { read_sv impl_2022_1.sv }
+	2020.2  { read_sv sim_2020_2.sv }
+	default {
+		puts "Unsupported version"
+		return -1
+	}
+}
+read_sv after.sv

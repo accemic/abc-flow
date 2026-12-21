@@ -28,10 +28,7 @@ jobs:
       - name: Run test suites
         run: |
           set -e
-          for t in test/test_abc_export.sh \
-                   test/test_abc_bundle.sh \
-                   test/test_abc_xsim.sh \
-                   test/test_abc_verilator.sh \
+          for t in test/run_fixtures.sh \
                    test/test_abc_root_opt.sh; do
             echo "=== $t ==="
             bash "$t"
@@ -61,9 +58,9 @@ jobs:
           # archive *filename* carries the version for clarity.
           mkdir abc-flow
           # Ships in the install bundle:
-          #   abc/            the launcher tooling (abc, abc.tcl,
-          #                   abc-export, abc-bundle, abc.cmd,
-          #                   _abcflow/, _abc_collector.{tcl,sh})
+          #   abc/            the launcher tooling (abc, abc.cmd, abc.tcl,
+          #                   _abc_lang.tcl, _abc_dryrun.tcl, _abcflow/, and
+          #                   the abc-deps/abc-bundle/abc-export shims)
           #   README.md       user-facing entry doc
           #   doc/            extended documentation
           #   example/        the canonical worked example

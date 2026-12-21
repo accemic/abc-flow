@@ -1,0 +1,29 @@
+# Vivado-only commands are no-ops in a dry run.
+create_ip -name aurora_8b10b -vendor xilinx.com -library ip -version 11.1 -module_name my_ip
+set_property -dict {CONFIG.C_LANES {1}} [get_ips my_ip]
+generate_target all [get_files my_ip.xci]
+remove_files [get_files -quiet *.xci]
+set_msg_config -id {[Synth 8-2244]} -suppress
+
+# Patch an IP file that only exists inside a Vivado project.
+set xml [string map {xci xml} [get_property IP_FILE [get_ips my_ip]]]
+set fd [open $xml r]
+set content [read $fd]
+close $fd
+set out [open patched.txt w]
+puts $out $content
+close $out
+file rename -force patched.txt victim.txt
+file delete -force keep_me.txt
+file mkdir newdir
+cd [get_property DIRECTORY [current_project]]
+
+# A data file read by the .abc is an input.
+set fd [open data/params.txt r]
+set params [read $fd]
+close $fd
+
+read_sv top.sv
+read_xdc -unmanaged -ref top top.xdc
+add_files -fileset [current_fileset -simset] sim_only.sv
+add_files -norecurse ip/legacy.xci

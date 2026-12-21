@@ -1,0 +1,3 @@
+import ../../lib/pkg : util_pkg math_pkg
+read_sv core.sv
+constraints core.xdc

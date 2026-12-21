@@ -1,0 +1,6 @@
+AUX	data/params.txt
+SRC	ip/legacy.xci
+SIM	sim_only.sv
+ABC	top.abc
+SRC	top.sv
+XDC	top.xdc

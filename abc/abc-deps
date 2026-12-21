@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# abc-deps <task> [options]: the former name of `abc --deps`; see `abc -h`.
+exec "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/abc" --deps "$@"

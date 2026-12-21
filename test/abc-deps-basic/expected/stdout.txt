@@ -1,0 +1,16 @@
+XDC	boards/pins.xdc
+AUX	data/regs.rdl
+ABC	ip/core/core.abc
+SRC	ip/core/core.sv
+XDC	ip/core/core.xdc
+ABC	lib/pkg/math_pkg.abc
+SRC	lib/pkg/math_pkg.sv
+ABC	lib/pkg/util_pkg.abc
+SRC	lib/pkg/util_pkg.sv
+AUX	tools/gen_regs.py
+GEN	top.vivado/gen/regs.sv
+SRC	top/extra.sv
+AUX	top/scripts/add_more.tcl
+SIM	top/test/top_tb.sv
+ABC	top/top.abc
+SRC	top/top.sv

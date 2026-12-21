@@ -1,0 +1,6 @@
+if {$::do_11eg} {
+	read_sv variant_11eg.sv
+} else {
+	read_sv variant_19eg.sv
+}
+read_sv [lindex $::argv_user 0].sv

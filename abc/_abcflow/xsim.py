@@ -1,11 +1,9 @@
 """XSim backend: direct headless invocation of xvlog/xelab/xsim.
 
 Bypasses the Vivado project flow for `-sim` runs by invoking the XSim
-tools (which ship with Vivado) directly against the source list emerged
-from the `.abc` collector. Tasks that use commands the collector cannot
-translate (e.g. `create_ip`) fall back to the Vivado backend — that
-fallback path lives in `_abc.vivado.run_vivado_fallback_task` so this
-module stays focused on the XSim happy path.
+tools (which ship with Vivado) directly against the sources a dry run of
+the task found. Tasks that need a Vivado project (e.g. `create_ip`) are handed to the
+Vivado backend by the dispatcher in `main.py` before reaching this runner.
 """
 
 from __future__ import annotations
@@ -15,16 +13,15 @@ from pathlib import Path
 from typing import Optional
 
 from _abcflow.core import (
-    SimPlan,
     _env_truthy,
     eprint,
-    is_hdl_source,
     order_sim_compile_files,
     run_streaming_command,
     sanitize_snapshot_name,
     stage_sim_support_files,
     unique_strings,
 )
+from _abcflow.dryrun import DryRun
 from _abcflow.vivado import (
     VivadoSelection,
     sibling_tool_from_vivado,
@@ -36,7 +33,7 @@ def run_direct_xsim_task(
     *,
     selection: VivadoSelection,
     task: Path,
-    plan: SimPlan,
+    dryrun: DryRun,
     use_filter: bool,
     use_color: bool,
 ) -> int:
@@ -64,23 +61,23 @@ def run_direct_xsim_task(
             work_dir = Path(work_ctx.name)
 
         assert work_dir is not None
-        compile_files = order_sim_compile_files([*plan.src_files, *(p for p in plan.sim_files if is_hdl_source(p)), glbl_v])
+        compile_files = order_sim_compile_files([*dryrun.compile_files(), glbl_v])
         if not compile_files:
             raise RuntimeError(f"no Verilog/SystemVerilog sources collected for {task}")
-        if not plan.simulate_tops:
+        if not dryrun.simulate_tops:
             eprint(f"abc: info: no simulate action recorded for {task}; skipping xsim run")
             return 0
-        stage_sim_support_files(plan, work_dir)
+        stage_sim_support_files(dryrun.support_files(), dryrun.root, work_dir)
 
         compile_cmd = [str(xvlog), "-nolog", "--relax", "-L", "uvm"]
-        for define in unique_strings(plan.sim_verilog_defines):
+        for define in unique_strings(dryrun.sim_prop("verilog_define")):
             compile_cmd.extend(["-d", define])
         compile_cmd.extend(["-sv", *[str(path) for path in compile_files]])
         rc = run_streaming_command(compile_cmd, cwd=work_dir, use_filter=use_filter, use_color=use_color)
         if rc != 0:
             return rc
 
-        for top in plan.simulate_tops:
+        for top in dryrun.simulate_tops:
             snapshot = sanitize_snapshot_name(top)
             elab_cmd = [
                 str(xelab),
@@ -94,7 +91,7 @@ def run_direct_xsim_task(
                 "unimacro_ver",
                 "-L",
                 "secureip",
-                *[arg for generic in unique_strings(plan.sim_generics) for arg in ("--generic_top", generic)],
+                *[arg for generic in unique_strings(dryrun.sim_prop("generic")) for arg in ("--generic_top", generic)],
                 top,
                 "glbl",
                 "-s",
@@ -104,7 +101,7 @@ def run_direct_xsim_task(
             if rc != 0:
                 return rc
 
-            sim_cmd = [str(xsim), "-nolog", snapshot, *plan.xsim_more_options, "-R"]
+            sim_cmd = [str(xsim), "-nolog", snapshot, *dryrun.sim_prop("xsim.simulate.xsim.more_options"), "-R"]
             rc = run_streaming_command(sim_cmd, cwd=work_dir, use_filter=use_filter, use_color=use_color)
             if rc != 0:
                 return rc
