@@ -1,0 +1,15 @@
+# A guard that reads a shared file only once (get_files finds nothing yet).
+if {[llength [get_files -quiet -all */lib/shared.sv]] == 0} {
+	read_sv lib/shared.sv
+}
+read_sv other.sv
+if {[llength [get_files -quiet other.sv]] == 0} {
+	read_sv never.sv
+}
+
+# An IP converted to a core container lives in the project.
+set ip [create_ip -name ddr4 -vendor xilinx.com -library ip -module_name my_ip]
+read_ip [string map [list /my_ip.xci .xcix] $ip]
+
+# A file generated into the project directory, left there by an earlier run.
+read_sv [file join [get_property DIRECTORY [current_project]] gen regs.sv]

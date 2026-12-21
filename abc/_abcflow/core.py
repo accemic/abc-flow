@@ -1,10 +1,9 @@
 """Backend-agnostic plumbing for the abc-flow launcher.
 
-Everything here is shared by the Vivado, XSim, and Verilator backends:
-the `SimPlan` dataclass that holds the result of parsing a `.abc` file,
-the `collect_sim_plan` collector (which shells out to `abc-export` and
-runs Tcl on the user's behalf), CLI argument helpers, output streaming
-with optional color/filter, and small filesystem utilities.
+Shared by the Vivado, XSim and Verilator backends and the dry-run modes: CLI
+argument helpers, `.abc.config` and git discovery, output streaming with
+optional color/filter, and the source ordering and staging the direct
+simulators need.
 """
 
 from __future__ import annotations
@@ -146,23 +145,6 @@ def iter_filtered_colored_lines(stream: Iterator[str], *, use_color: bool) -> It
 
 
 # --------------------------------------------------------------------------------------
-# Plan dataclass: the structured form of a parsed .abc file. Produced by
-# `collect_sim_plan` (via abc-export) and consumed by every backend.
-
-
-@dataclass(frozen=True)
-class SimPlan:
-    src_files: List[Path]
-    sim_files: List[Path]
-    simulate_tops: List[str]
-    sim_generics: List[str]
-    sim_verilog_defines: List[str]
-    xsim_more_options: List[str]
-    unsupported_commands: List[str]
-    root_dir: Path
-
-
-# --------------------------------------------------------------------------------------
 # Terminal state restore for subprocesses that may leave the tty in a bad mode.
 
 
@@ -237,6 +219,10 @@ class TerminalStateGuard:
     def __exit__(self, exc_type, exc, tb) -> None:
         self.restore()
         self.close()
+
+
+class UsageError(ValueError):
+    """A command-line mistake (exit status 2)."""
 
 
 def eprint(msg: str) -> None:
@@ -314,25 +300,29 @@ def parse_args_mode(argv: List[str]) -> Tuple[bool, bool]:
 
 
 def extract_opt(argv: List[str], opt: str) -> Tuple[Optional[str], List[str]]:
-    """Extract an option of the form `--opt VALUE`.
+    """Extract an option given as `opt VALUE` or `opt=VALUE`.
 
-    Returns (value, remaining_argv).
-    If the option is not present, returns (None, argv).
-    If present but missing value, raises ValueError.
+    Returns (value, remaining_argv); value is None when the option is absent.
+    Raises UsageError when it lacks a value or is given twice.
     """
     out: List[str] = []
     value: Optional[str] = None
     i = 0
     while i < len(argv):
-        if argv[i] == opt:
+        arg = argv[i]
+        if arg == opt or arg.startswith(opt + "="):
             if value is not None:
-                raise ValueError(f"{opt} specified multiple times")
-            if i + 1 >= len(argv):
-                raise ValueError(f"{opt} requires a value")
-            value = argv[i + 1]
-            i += 2
+                raise UsageError(f"{opt} specified multiple times")
+            if arg == opt:
+                if i + 1 >= len(argv):
+                    raise UsageError(f"{opt} requires a value")
+                value = argv[i + 1]
+                i += 2
+            else:
+                value = arg[len(opt) + 1 :]
+                i += 1
             continue
-        out.append(argv[i])
+        out.append(arg)
         i += 1
     return value, out
 
@@ -354,18 +344,13 @@ def extract_flag(argv: List[str], flag: str) -> Tuple[bool, List[str]]:
 
 
 def validate_abc_tcl_args(argv: List[str]) -> List[str]:
-    """Validate args forwarded to abc.tcl.
-
-    Historically the flow accepted `-root=<value>` but not a bare `-root`
-    followed by a separate argument. Keep this as a dedicated helper so tests
-    and the launcher share the same validation.
-    """
+    """Validate args forwarded to abc.tcl: `-root` must be given as `-root=<value>`."""
 
     for a in argv:
         if a == "--":
             break
         if a == "-root" or a == "-root=":
-            raise ValueError("-root must be passed as -root=<value>")
+            raise UsageError("-root must be passed as -root=<value>")
     return argv
 
 
@@ -467,79 +452,7 @@ def run_streaming_command(cmd: List[str], *, cwd: Optional[Path] = None, use_fil
 
 
 # --------------------------------------------------------------------------------------
-# abc-export records → SimPlan
-
-
-def tcl_unescape_braced(value: str) -> str:
-    out: List[str] = []
-    i = 0
-    while i < len(value):
-        ch = value[i]
-        if ch == "\\" and i + 1 < len(value):
-            out.append(value[i + 1])
-            i += 2
-            continue
-        out.append(ch)
-        i += 1
-    return "".join(out)
-
-
-def resolve_recorded_path(recorded_path: str, root_dir: Path) -> Path:
-    p = Path(recorded_path)
-    if p.is_absolute():
-        return p.resolve()
-    return (root_dir / p).resolve()
-
-
-def parse_collector_records(records_text: str, *, root_dir: Path) -> SimPlan:
-    src_files: List[Path] = []
-    sim_files: List[Path] = []
-    simulate_tops: List[str] = []
-    sim_generics: List[str] = []
-    sim_verilog_defines: List[str] = []
-    xsim_more_options: List[str] = []
-    unsupported_commands: List[str] = []
-
-    for raw in records_text.splitlines():
-        if not raw.strip():
-            continue
-        parts = raw.split("\t")
-        kind = parts[0] if parts else ""
-        value1 = parts[1] if len(parts) > 1 else ""
-        value2 = parts[2] if len(parts) > 2 else ""
-        if kind == "SRC":
-            src_files.append(resolve_recorded_path(value1, root_dir))
-        elif kind == "SIM":
-            sim_files.append(resolve_recorded_path(value1, root_dir))
-        elif kind == "PROP" and value1 == "generic":
-            sim_generics.append(value2)
-        elif kind == "PROP" and value1 == "verilog_define":
-            sim_verilog_defines.append(value2)
-        elif kind == "PROP" and value1 == "xsim.simulate.xsim.more_options":
-            xsim_more_options.append(value2)
-        elif kind == "UNSUPPORTED":
-            unsupported_commands.append(value1)
-        elif kind == "ACTION" and value1 == "simulate":
-            simulate_tops.append(value2)
-
-    return SimPlan(
-        src_files=src_files,
-        sim_files=sim_files,
-        simulate_tops=simulate_tops,
-        sim_generics=sim_generics,
-        sim_verilog_defines=sim_verilog_defines,
-        xsim_more_options=xsim_more_options,
-        unsupported_commands=unsupported_commands,
-        root_dir=root_dir,
-    )
-
-
-# --------------------------------------------------------------------------------------
 # Source-list helpers used by the direct (non-Vivado) backends
-
-
-def is_hdl_source(path: Path) -> bool:
-    return path.suffix.lower() in {".sv", ".v"}
 
 
 def unique_paths(paths: Iterable[Path]) -> List[Path]:
@@ -596,10 +509,6 @@ def analyze_systemverilog_package_info(path: Path) -> SystemVerilogPackageInfo:
     return SystemVerilogPackageInfo(provides=provides, imports=imports)
 
 
-def is_systemverilog_package_file(path: Path) -> bool:
-    return bool(analyze_systemverilog_package_info(path).provides)
-
-
 def order_systemverilog_package_files(paths: List[Path]) -> List[Path]:
     infos = [analyze_systemverilog_package_info(path) for path in paths]
     package_indexes = [idx for idx, info in enumerate(infos) if info.provides]
@@ -645,12 +554,11 @@ def order_systemverilog_package_files(paths: List[Path]) -> List[Path]:
 
 
 def order_sim_compile_files(paths: Iterable[Path]) -> List[Path]:
+    """Unique paths with the SystemVerilog packages first, in dependency order."""
     ordered = unique_paths(paths)
-    package_indexes = [idx for idx, path in enumerate(ordered) if is_systemverilog_package_file(path)]
-    ordered_packages = order_systemverilog_package_files(ordered)
-    package_paths = {path.resolve() for path in ordered_packages}
-    ordered_non_packages = [path for path in ordered if path.resolve() not in package_paths]
-    return [*ordered_packages, *ordered_non_packages]
+    packages = order_systemverilog_package_files(ordered)
+    package_set = set(packages)
+    return [*packages, *(path for path in ordered if path not in package_set)]
 
 
 # --------------------------------------------------------------------------------------
@@ -667,9 +575,10 @@ def create_link_or_copy(src: Path, dst: Path) -> None:
         shutil.copy2(src, dst)
 
 
-def stage_sim_support_files(plan: SimPlan, work_dir: Path) -> None:
+def stage_sim_support_files(files: Iterable[Path], root_dir: Path, work_dir: Path) -> None:
+    """Link (or copy) support files into the work dir, by basename and by repo-relative path."""
     staged_by_basename: Dict[str, Path] = {}
-    for path in unique_paths(p for p in plan.sim_files if not is_hdl_source(p)):
+    for path in unique_paths(files):
         if not path.exists():
             raise FileNotFoundError(f"simulation support file not found: {path}")
 
@@ -682,46 +591,7 @@ def stage_sim_support_files(plan: SimPlan, work_dir: Path) -> None:
         create_link_or_copy(path, work_dir / basename)
 
         try:
-            rel = path.relative_to(plan.root_dir)
+            rel = path.relative_to(root_dir)
         except ValueError:
             continue
         create_link_or_copy(path, work_dir / rel)
-
-
-def determine_task_root(task: Path, root_override: Optional[str]) -> Path:
-    if root_override:
-        return Path(root_override).resolve()
-    git_root = find_git_root(task.parent.resolve())
-    if git_root is not None:
-        return git_root.resolve()
-    return task.parent.resolve()
-
-
-def collect_sim_plan(
-    *,
-    script_dir: Path,
-    task: Path,
-    root_override: Optional[str],
-    argv_user: List[str],
-) -> SimPlan:
-    """Parse a `.abc` file via the abc-export Tcl collector.
-
-    Runs `abc-export --records-only` (sibling script) which sources the
-    `.abc` file through Tcl, expands `import`/`resolve`/`@`-anchored
-    paths, and emits tab-separated records. Those records are parsed
-    into a `SimPlan` consumed by every backend.
-    """
-    export_script = script_dir / "abc-export"
-    if not export_script.is_file():
-        raise FileNotFoundError(f"abc-export not found next to launcher: {export_script}")
-
-    root_dir = determine_task_root(task, root_override)
-    cmd = [str(export_script), str(task), ".", "--records-only", "--source-tcl", "--run-exec"]
-    if root_override:
-        cmd.extend(["--root", root_override])
-    cmd.extend(["--", *argv_user])
-    result = subprocess.run(cmd, check=False, capture_output=True, text=True, errors="replace")
-    if result.returncode != 0:
-        msg = (result.stderr or result.stdout or "").strip()
-        raise RuntimeError(f"abc-export failed for {task}: {msg}")
-    return parse_collector_records(result.stdout, root_dir=root_dir)

@@ -1,0 +1,7 @@
+AUX	hook.tcl
+AUX	patch.sv
+AUX	patches/a.sv
+AUX	patches/sub/b.sv
+ABC	top.abc
+SRC	top.sv
+XDC	top.xdc

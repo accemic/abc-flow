@@ -1,0 +1,3 @@
+read_sv top.sv
+# A real Tcl error must not be swallowed by the sandbox.
+set width [expr {64 / 0}]

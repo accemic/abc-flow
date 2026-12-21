@@ -60,37 +60,11 @@ assert "-root=<DIR>" in help_text, "expected -root=<DIR> in `abc -h` output"
 print("ok - abc root option validation")
 PY
 
-# Verify the abc.tcl import diagnostic without requiring Vivado: source the
-# namespace-eval body in tclsh and exercise import / import_resolution_error.
+# Verify the import diagnostic without requiring Vivado: the .abc language
+# lives in _abc_lang.tcl, which a plain tclsh can source directly.
 if command -v tclsh >/dev/null 2>&1; then
-	ABC_TCL="$REPO_ROOT/abc/abc.tcl" tclsh - <<'TCL'
-set abc_tcl $::env(ABC_TCL)
-set fd [open $abc_tcl r]
-set src [read $fd]
-close $fd
-
-# Extract just the namespace eval abc { ... } block; the trailing driver code
-# depends on Vivado-only commands (create_project, quit, ...) and is not what
-# we're testing here.
-set start [string first "namespace eval abc \{" $src]
-if { $start < 0 } { error "could not locate namespace eval abc block" }
-# Find the matching closing brace by counting depth from $start.
-set depth 0
-set i $start
-set len [string length $src]
-set end -1
-while { $i < $len } {
-	set ch [string index $src $i]
-	if { $ch eq "\{" } { incr depth }
-	if { $ch eq "\}" } {
-		incr depth -1
-		if { $depth == 0 } { set end $i; break }
-	}
-	incr i
-}
-if { $end < 0 } { error "could not find end of namespace eval abc block" }
-set body [string range $src $start $end]
-eval $body
+	ABC_LANG="$REPO_ROOT/abc/_abc_lang.tcl" tclsh - <<'TCL'
+source $::env(ABC_LANG)
 
 abc::reset /tmp/no/such/root /tmp/proj "reason: -root= override"
 set caught [catch { abc::import @missing/leaf } err]
@@ -107,8 +81,8 @@ foreach needle {
 		exit 1
 	}
 }
-puts "ok - abc.tcl import diagnostic"
+puts "ok - abc import diagnostic"
 TCL
 else
-	echo "skipping abc.tcl import diagnostic check: tclsh not on PATH" >&2
+	echo "skipping abc import diagnostic check: tclsh not on PATH" >&2
 fi

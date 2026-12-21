@@ -1,76 +1,65 @@
 # `abc` fixture tests
 
-The fixture tests are organized as behavior-specific directories:
+Each `abc-<area>-<behavior>/` directory is one case:
 
-- `abc-export-.../repo/`: source repository content copied into a temporary git repo
-- `abc-export-.../case.conf`: the `abc-export` call and high-level expectations
-- `abc-bundle-.../repo/`: source repository content copied into a temporary git repo
-- `abc-bundle-.../case.conf`: the `abc-bundle` call and high-level expectations
-- `abc-xsim-.../repo/`: source repository content copied into a temporary git repo
-- `abc-xsim-.../case.conf`: the `abc` launcher call and high-level expectations for the direct XSim backend
-- `abc-export-.../expected/`: human-readable references for exported file lists and deterministic generated files
-- `abc-bundle-.../expected/`: human-readable references for bundled file lists and deterministic manifests
-- `abc-xsim-.../expected/`: stable stdout/stderr snippets for the direct XSim backend
+- `repo/`: source repository content, copied into a fresh temporary git repo
+- `case.conf`: the command line and its exit code
+- `expected/`: references for what the command prints and writes
+- `verify.sh` (optional): a case-specific check run after the command
 
-This keeps each case easy to inspect by hand:
-
-- the `.abc`, `.sv`, and `.xdc` inputs sit next to each other under `repo/`
-- `expected/export.files` shows the exported file structure
-- `expected/export/` contains exact reference content only for deterministic generated files we want to pin
-- `expected/stdout.contains.txt` lists stable stdout snippets to check for each case
-- `verify.sh` is optional and can run a case-specific post-run assertion against the generated output
-
-The tests intentionally do not pin `stdout`, `stderr`, `README.md`, or `add_to_vivado.tcl` content.
-Those outputs are still covered indirectly through exit code and exported file structure checks.
-
-Each `case.conf` uses shell variables that are available to the fixture:
+Run all cases, or the cases whose names start with the given prefixes:
 
 ```bash
-REPO=/tmp/.../repo
-OUT_DIR=/tmp/.../export
-
-ABC_EXPORT_CALL=("$REPO/path/to/input" "$OUT_DIR" --generate-abc)
-EXPECT_EXIT_CODE=0
-EXPECT_EXPORT_DIR=present
+test/run_fixtures.sh
+test/run_fixtures.sh abc-deps abc-xsim-basic
 ```
 
-That keeps the fixture close to the real command line while still letting the
-runner place the case in a temporary workspace.
+`test/test_abc_root_opt.sh` (the `-root=` validation and abc.tcl's import
+diagnostic) and `test/test_abc_tty.sh` (terminal state restore) run on their own.
 
-The direct XSim fixtures follow the same pattern:
+## case.conf
+
+The runner sources `case.conf` with these variables set, and runs
+`abc/$TOOL "${ABC_CALL[@]}"` from inside the fixture repo, so a project
+`.abc.config` at its root is found:
 
 ```bash
-REPO=/tmp/.../repo
+REPO=/tmp/.../repo          # the fixture repo
+OUT_DIR=/tmp/.../export     # where --export/--bundle cases write
 
-ABC_XSIM_CALL=(--vivado-version 2024.1 --sim-backend xsim -sim "$REPO/tb/top.abc")
-EXPECT_EXIT_CODE=0
+ABC_CALL=(--export "$OUT_DIR" "$REPO/tb/alu_smoke" --generate-abc)
+EXPECT_EXIT_CODE=0          # default 0
+EXPECT_EXPORT_DIR=present   # optional: absent, empty or present
+TOOL=abc                    # default; abc-deps, abc-bundle, abc-export test the shims
+WITH_VERILATOR=1            # abc-verilator-* only: 0 leaves verilator off PATH
 ```
 
-The current `abc-xsim-*` cases cover:
+## expected/
 
-- basic source collection and runtime support files
-- `build` plus `simulate`, where only explicit `simulate` tops are run
-- build-only `.abc` files, which should skip the direct XSim run with an info message
-- project-level Vivado properties such as `set_property part ... [current_project]`
-- simulation-fileset properties such as `generic`, `verilog_define`, and `xsim.simulate.xsim.more_options`
-- `argv_user` handling for task scripts that read arguments after `--`
-- compile ordering where package files are dependency-ordered before consumers, even if the recorded source order is wrong
-- automatic per-task fallback to Vivado for IP/project-flow commands such as `create_ip`
+Each file is checked when it exists:
 
-Run the export cases with:
+- `stdout.txt`: the exact stdout
+- `stdout.contains.txt`, `stderr.contains.txt`: one snippet per line that must appear
+- `export.files`: the sorted list of files below `$OUT_DIR`
+- `export/`: exact reference content for the generated files worth pinning
 
-```bash
-test/test_abc_export.sh
-```
+`verify.sh` gets `CASE_DIR`, `REPO`, `OUT_DIR`, `WORK_DIR`, `STDOUT_FILE`,
+`STDERR_FILE` and `TOOL_LOG` in its environment.
 
-Run the bundle cases with:
+## Areas
 
-```bash
-test/test_abc_bundle.sh
-```
-
-Run the direct XSim launcher regression with:
-
-```bash
-test/test_abc_xsim.sh
-```
+- `abc-deps-*`: `abc --deps`. The `.abc` files run in a plain tclsh; the cases
+  pin the listed files and kinds, error reporting, the Vivado version a task
+  sees, and (`verify.sh`) that a dry run leaves the repository untouched.
+- `abc-bundle-*`: `abc --bundle`, the bundled tree and `bundle.list`.
+- `abc-export-*`: `abc --export`, the exported files, `add_to_vivado.tcl` and
+  the replay `.abc`.
+- `abc-xsim-*`: the direct XSim backend (`--sim-backend xsim`). The runner puts
+  a stub Vivado 2024.1 (`vivado`, `xvlog`, `xelab`, `xsim`) in
+  `ABC_VIVADO_ROOTS`; the stubs log their calls to `$TOOL_LOG`, which
+  `verify.sh` checks: source collection and ordering, staged support files,
+  simset properties, `--` user args, and the per-task fallback to Vivado for
+  IP/project commands such as `create_ip`.
+- `abc-verilator-*`: the Verilator backend. The runner runs `abc` under
+  `env -i` with a PATH holding only `/usr/bin`, `/bin` and stub `verilator`,
+  `verilator_coverage` and `genhtml`, so no Vivado is reachable.

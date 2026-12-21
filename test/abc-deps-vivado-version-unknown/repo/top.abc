@@ -1,0 +1,3 @@
+if {[version -short] eq "2022.1"} {
+	read_sv top.sv
+}

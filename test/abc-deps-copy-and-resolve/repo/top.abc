@@ -1,0 +1,9 @@
+# A patched source copied into generated IP, a directory of them, a run hook
+# script and a constraint file named through `resolve`.
+file mkdir gen/patch
+file copy -force patch.sv gen/patch/
+file copy -- patches gen/
+set hook [resolve hook.tcl]
+set_property STEPS.SYNTH_DESIGN.TCL.PRE $hook [get_runs synth_1]
+constraints -top impl [resolve top.xdc]
+read_sv top.sv

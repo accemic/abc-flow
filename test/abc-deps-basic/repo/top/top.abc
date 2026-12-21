@@ -1,0 +1,15 @@
+import @ip/core/core
+constraints -top impl [resolve @boards/pins.xdc]
+
+# The helper is executed, so the source it adds is listed too.
+source scripts/add_more.tcl
+
+# Register block generated into the project directory at build time.
+exec python3 [resolve @tools/gen_regs.py] [resolve @data/regs.rdl] -o [file join $abc::proj_dir gen]
+read_sv [file join $abc::proj_dir gen regs.sv]
+
+read_sv top.sv
+build top
+
+read_sim test/top_tb.sv
+simulate top_tb

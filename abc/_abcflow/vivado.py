@@ -4,8 +4,8 @@ full Vivado project flow.
 This module is the *only* place that knows how to find a Vivado
 executable, how to invoke `vivado -mode tcl -source abc.tcl`, and how to
 extract Vivado-specific passthrough flags like `-log`/`-notrace`. The
-xsim backend imports `run_vivado_fallback_task` from here when a `.abc`
-task uses commands it cannot translate (e.g. `create_ip`).
+xsim backend uses `run_vivado_fallback_task` from here when a `.abc`
+task needs a Vivado project (e.g. `create_ip`).
 """
 
 from __future__ import annotations
@@ -255,6 +255,7 @@ def select_vivado(
     if requested_version:
         # Validate early
         parse_version_key(requested_version)
+    cfg_info = f"; config={cfg_path}" if (cfg_path and config_used_for_version) else ""
 
     # Default behavior: if no version requested, prefer PATH `vivado`.
     if not requested_version:
@@ -277,7 +278,6 @@ def select_vivado(
                     continue
                 exe = vivado_exe_in_version_dir(ver_dir)
                 if exe:
-                    cfg_info = f"; config={cfg_path}" if (cfg_path and config_used_for_version) else ""
                     return VivadoSelection(
                         exe=exe,
                         version=ver,
@@ -290,7 +290,6 @@ def select_vivado(
             exe = which_vivado_from_path()
             if exe:
                 ver = try_get_vivado_version(exe)
-                cfg_info = f"; config={cfg_path}" if (cfg_path and config_used_for_version) else ""
                 return VivadoSelection(
                     exe=exe,
                     version=ver,
@@ -298,10 +297,9 @@ def select_vivado(
                 )
 
         searched = "\n".join(f"  - {r}" for r in roots)
-        cfg_info = f" (config={cfg_path})" if (cfg_path and config_used_for_version) else ""
         raise FileNotFoundError(
             "Vivado not found. "
-            f"Requested version {requested_version} ({requested_key}){cfg_info}, searched roots:\n{searched}\n"
+            f"Requested version {requested_version} ({requested_key}{cfg_info}), searched roots:\n{searched}\n"
             "Tip: set ABC_VIVADO_ROOTS to include your installation root(s)."
         )
 
@@ -345,12 +343,8 @@ def sibling_tool_from_vivado(vivado_exe: Path, tool_name: str) -> Path:
     return vivado_exe.with_name(f"{tool_name}{suffix}")
 
 
-def vivado_data_dir_from_exe(vivado_exe: Path) -> Path:
-    return vivado_exe.resolve().parent.parent / "data" / "verilog" / "src"
-
-
 def vivado_glbl_path(vivado_exe: Path) -> Path:
-    return vivado_data_dir_from_exe(vivado_exe) / "glbl.v"
+    return vivado_exe.resolve().parent.parent / "data" / "verilog" / "src" / "glbl.v"
 
 
 # --------------------------------------------------------------------------------------
@@ -424,9 +418,9 @@ def run_vivado_fallback_task(
 ) -> int:
     """Run a single .abc task under the full Vivado project flow.
 
-    Used by the xsim backend when the collector reports unsupported
-    commands (e.g. `create_ip`), so individual tasks transparently fall
-    back to Vivado within an otherwise xsim-driven directory run.
+    Used by the xsim backend when a task's dry run reports commands that need
+    a Vivado project (e.g. `create_ip`), so individual tasks transparently
+    fall back to Vivado within an otherwise xsim-driven directory run.
     """
     passthrough_args = build_single_task_passthrough_args(argv_main, task)
     if argv_user:
